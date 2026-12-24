@@ -1,0 +1,93 @@
+name: Redeem SHiFT codes
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to redeem on
+        type: choice
+        default: XBOX
+        options: [XBOX, STEAM, PLAYSTATION, EPIC, NINTENDO]
+      game:
+        description: Game
+        type: choice
+        default: Borderlands 4
+        options:
+          - Borderlands 4
+          - Borderlands 3
+          - Borderlands 2
+          - Borderlands The Pre-Sequel
+          - "Borderlands: Game of the Year Edition"
+          - Tiny Tina's Wonderlands
+          - All
+      codes:
+        description: Specific codes, comma separated (blank = all active codes)
+        type: string
+        default: ""
+      max_codes:
+        description: Most codes to try in one run
+        type: string
+        default: "15"
+      dry_run:
+        description: Only list the codes, do not log in or redeem
+        type: boolean
+        default: true
+      runner:
+        description: Where to run
+        type: choice
+        default: ubuntu-latest
+        options: [ubuntu-latest, arc-runner-set]
+  # To run daily as well, uncomment (time is UTC):
+  # schedule:
+  #   - cron: "23 15 * * *"
+
+permissions:
+  contents: read
+
+# One run at a time, so runs never compete for the same account.
+concurrency:
+  group: shift-redeem
+  cancel-in-progress: false
+
+jobs:
+  redeem:
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -r requirements.txt
+
+      - name: Restore list of codes already handled
+        uses: actions/cache/restore@v6
+        with:
+          path: shift-state
+          key: shift-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: shift-state-
+
+      - name: Redeem
+        env:
+          SHIFT_USERNAME: ${{ secrets.SHIFT_USERNAME }}
+          SHIFT_PASSWORD: ${{ secrets.SHIFT_PASSWORD }}
+          SHIFT_PLATFORM: ${{ inputs.platform || 'XBOX' }}
+          SHIFT_GAME: ${{ inputs.game || 'Borderlands 4' }}
+          SHIFT_CODES: ${{ inputs.codes }}
+          MAX_CODES: ${{ inputs.max_codes || '15' }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          SHIFT_CACHE_DIR: shift-state
+          PYTHONPATH: .
+        run: '"$RUNNER_TEMP/venv/bin/python" ci/redeem.py'
+
+      - name: Save list of codes already handled
+        if: always() && hashFiles('shift-state/tried.json') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: shift-state
+          key: shift-state-${{ github.run_id }}-${{ github.run_attempt }}
